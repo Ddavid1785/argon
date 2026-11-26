@@ -206,7 +206,7 @@ try {
     // The browser swallows Ctrl+T's key press; the page only sees Ctrl go down and T come up.
     await p.key('Control', {}, { up: false });
     await p.key('t', { ctrl: true }, { down: false });
-    let s = await p.palette();
+    let s = await p.until((x) => x.open, 500); // well before the background's own message could
     check(s.open, 'opens on the T key release');
     // ...and the late message from the background for that same Ctrl+T doesn't close it again.
     await p.toggle();
@@ -324,7 +324,8 @@ try {
     const s = await nt.until((x) => x.open);
     check(s.open, 'with the palette open');
     await nt.closeTarget();
-    await b.background(`chrome.tabs.query({}).then((ts) => chrome.tabs.remove(ts.filter((t) => (t.pendingUrl || t.url).includes('/src/newtab.html')).map((t) => t.id)))`);
+    // (The tab just closed above may still be listed while it goes.)
+    await b.background(`chrome.tabs.query({}).then((ts) => Promise.all(ts.filter((t) => (t.pendingUrl || t.url).includes('/src/newtab.html')).map((t) => chrome.tabs.remove(t.id).catch(() => {}))))`);
   });
 
   await test('argon\'s new tab shows the shortcut, and the palette opens on it', async () => {
@@ -337,6 +338,31 @@ try {
     const s = await nt.until((x) => x.open);
     check(s.open, 'the palette opens on the new tab');
     await nt.closeTarget();
+  });
+
+  await test('Works on plain http pages too', async () => {
+    const h = await b.page('http://example.com/');
+    await sleep(800);
+    await h.toggle();
+    check((await h.until((x) => x.open)).open, 'the palette opens');
+    await h.key('Escape');
+    await h.closeTarget();
+  });
+
+  await test('Using the palette keeps the back/forward cache working', async () => {
+    const h = await b.page('https://example.com/');
+    await sleep(800);
+    await h.toggle();
+    await h.until((x) => x.open);
+    await h.key('Escape');
+    await sleep(300);
+    await h.eval('window.__kept = 1');
+    await h.eval(`location.href = 'https://example.org/'; 1`);
+    await h.loaded('https://example.org/');
+    await h.eval('history.back(); 1');
+    await h.loaded('https://example.com/');
+    check((await h.eval('window.__kept')) === 1, 'going back restores the page from the cache', await h.eval('window.__kept'));
+    await h.closeTarget();
   });
 
   await other.closeTarget();

@@ -239,6 +239,7 @@
   }
 
   function onInput(e) {
+    if (!isOpen) return;
     typed = input.value;
     allowFill = !(e.inputType || '').startsWith('delete') && !e.isComposing;
     update();
@@ -253,11 +254,12 @@
   }
 
   function go(e, row) {
+    if (!isOpen) return; // a frame argon's page script didn't open (say, one a page embedded) does nothing
     if (row && rowsFor === typed && !e.altKey) {
       // The calculator's answer: copy it.
       if (row.kind === 'answer' && row.copy) {
-        copyText(row.copy);
-        return close(false, `Copied ${row.copy}`);
+        // Not the answer itself in the note: the note is shown in the page.
+        return void copyText(row.copy).then(() => close(false, 'Answer copied'));
       }
       if (row.kind === 'command') return runCommand(row);
     }
@@ -277,8 +279,8 @@
   // where the video is). Everything else is done by argon's background.
   function runCommand(row) {
     if (row.id === 'copy' || row.id === 'copy-md') {
-      copyText(row.id === 'copy' ? row.url : `[${(row.pageTitle || row.url).replace(/([[\]])/g, '\\$1')}](${row.url})`);
-      return close(false, row.id === 'copy' ? 'Link copied' : 'Markdown link copied');
+      const text = row.id === 'copy' ? row.url : `[${(row.pageTitle || row.url).replace(/([[\]])/g, '\\$1')}](${row.url})`;
+      return void copyText(text).then(() => close(false, row.id === 'copy' ? 'Link copied' : 'Markdown link copied'));
     }
     if (row.id === 'pip') {
       close(false);
@@ -288,8 +290,9 @@
     close(row.id !== 'close');
   }
 
+  // Resolves once copied: closing removes this frame, which would cut a copy still under way short.
   function copyText(text) {
-    navigator.clipboard?.writeText(text).catch(fallbackCopy) ?? fallbackCopy();
+    return navigator.clipboard ? navigator.clipboard.writeText(text).catch(fallbackCopy) : Promise.resolve(fallbackCopy());
     function fallbackCopy() {
       // No clipboard access: the old way, through a hidden text box.
       const box = document.createElement('textarea');
@@ -366,6 +369,7 @@
   // `seed`: letters you typed before the palette was ready.
   function open(seed, video) {
     isOpen = true;
+    document.documentElement.classList.add('open');
     hasVideo = video;
     typed = seed;
     input.value = seed;
@@ -382,6 +386,7 @@
   function close(navigating, note) {
     if (!isOpen) return;
     isOpen = false;
+    document.documentElement.classList.remove('open');
     seq++;
     input.blur();
     tell({ type: 'close', navigating, note });
@@ -389,7 +394,7 @@
 
   function onPortMessage(msg) {
     if (msg.type === 'open') open(msg.seed || '', !!msg.video);
-    else if (msg.type === 'closed') { isOpen = false; seq++; input.blur(); }
+    else if (msg.type === 'closed') { isOpen = false; seq++; input.blur(); document.documentElement.classList.remove('open'); }
     // Letters typed in the page while this frame was getting the keyboard.
     else if (msg.type === 'keys' && isOpen) {
       input.value = typed = input.value.slice(0, input.selectionStart) + msg.text;

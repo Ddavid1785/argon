@@ -211,12 +211,14 @@ export class Page {
     const walk = (n, inPalette) => {
       const attrs = n.attributes || [];
       const cls = attrs[attrs.indexOf('class') + 1] || '';
-      if (n.nodeName === 'ARGON-PALETTE') {
+      if (n.nodeName === 'DIV' && attrs.includes('data-argon')) {
         inPalette = true;
         out.open = !/display:\s*none/.test(attrs[attrs.indexOf('style') + 1] || '');
       }
       // Showing only a "Copied" note isn't open.
       if (inPalette && /\broot\b/.test(cls) && /\btoasting\b/.test(cls)) out.open = false;
+      // ...and nor is a frame that wasn't told to open (it marks its <html> "open" once it has).
+      if (inPalette && n.nodeName === 'HTML') frameOpen = /\bopen\b/.test(cls);
       if (inPalette && n.nodeName === 'INPUT') { out.inputId = n.backendNodeId; out.inputSession = session; }
       if (inPalette && n.nodeName === 'LI') {
         if (/\bsel\b/.test(cls)) out.sel = out.rows.length;
@@ -227,9 +229,11 @@ export class Page {
       if (n.contentDocument) walk(n.contentDocument, inPalette);
     };
     let session = this.s;
+    let frameOpen = false;
     walk(root, false);
     session = fs;
     if (frameRoot) walk(frameRoot, true);
+    out.open &&= frameOpen;
     return out;
   }
 

@@ -3,6 +3,7 @@
 // shortcut and puts argon's palette over the page. The palette itself runs in argon's own page inside a frame
 // (palette.html), which this page can't look into: what you type there never reaches it.
 (() => {
+  const focused = document.hasFocus(); // before an old copy's palette, if open, goes away and takes focus with it
   const old = window.__argon;
   if (old) {
     if (old.alive()) return old.toggle();
@@ -45,7 +46,9 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
 
   // ---------- DOM ----------
 
-  const host = document.createElement('argon-palette');
+  // A plain element, not a custom one: a page that defined the custom element first could reach into its shadow root.
+  const host = document.createElement('div');
+  host.setAttribute('data-argon', '');
   // Pages can't restyle the host: inline !important wins over anything a page's stylesheet says.
   host.setAttribute('style', [
     'all: initial', 'position: fixed', 'inset: 0', 'width: 100vw', 'height: 100vh', 'max-width: none', 'max-height: none',
@@ -63,9 +66,9 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
   const toastEl = root.querySelector('.toast');
   let toastTimer = 0;
 
-  // The frame is made the first time you open the palette, then kept (hidden) so it opens instantly after that.
+  // The frame is made each time you open the palette, and removed when it closes.
   // Its address carries a one-off code: only the frame with this code is let in (see onConnect).
-  const code = crypto.randomUUID();
+  const code = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
   let frame = null;
   let port = null;      // to the palette in the frame, once it said hello
   let pending = null;   // an open waiting for the frame to be ready
@@ -75,6 +78,14 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
     frame.allow = 'clipboard-write';
     frame.src = chrome.runtime.getURL('src/palette.html') + '#n=' + code;
     root.append(frame);
+  }
+  let dropTimer = 0;
+  function dropFrame() {
+    clearTimeout(dropTimer);
+    try { port?.disconnect(); } catch { /* already gone */ }
+    port = null;
+    frame?.remove();
+    frame = null;
   }
   const tell = (msg) => { try { port?.postMessage(msg); return !!port; } catch { return false; } };
 
@@ -102,6 +113,7 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
 
   let isOpen = false;
   let lastFocus = null;
+  let closedAt = -1e9;
 
   function attach() {
     if (!host.isConnected) (document.documentElement || document).appendChild(host);
@@ -121,6 +133,7 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
     const seed = performance.now() - modDownAt < 1500 ? early.join('') : '';
     early = [];
     pending = { seed, video: !!document.querySelector('video') };
+    if (port || frame) dropFrame(); // the last one, if still on its way out
     makeFrame();
     if (port) deliver();
   }
@@ -140,8 +153,19 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
   function close(navigating, note) {
     if (!isOpen) return;
     isOpen = false;
+    closedAt = performance.now();
     pending = null;
-    tell({ type: 'closed' });
+    // The page takes the keyboard back first: removing the frame that has it would leave nothing focused, and the
+    // next Ctrl+T would go unheard. Then focus goes back where you were, unless you're leaving for another page.
+    try { window.focus(); } catch { /* fine */ }
+    if (!navigating && lastFocus?.isConnected && lastFocus !== document.body) {
+      try { lastFocus.focus({ preventScroll: true }); } catch { /* fine */ }
+    }
+    lastFocus = null;
+    // The frame goes away until next time: a page that still holds one can't go into the back/forward cache. A
+    // moment from now, not while it's still handling the key press that closed it.
+    clearTimeout(dropTimer);
+    dropTimer = setTimeout(dropFrame, 50);
     if (note) {
       root.classList.add('toasting');
       toastEl.textContent = note;
@@ -149,12 +173,6 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
       clearTimeout(toastTimer);
       toastTimer = setTimeout(hide, 1400);
     } else hide();
-    // Put focus back where you were, unless you're leaving for another page.
-    // (Hiding the frame takes the keyboard from it either way.)
-    if (!navigating && lastFocus?.isConnected && lastFocus !== document.body) {
-      try { lastFocus.focus({ preventScroll: true }); } catch { /* fine */ }
-    }
-    lastFocus = null;
   }
 
   function hide() {
@@ -168,10 +186,10 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
 
   // Returns false when the page doesn't have keyboard focus (you pressed Ctrl+T in the address bar): no page can
   // take focus from the browser's toolbar, so the address bar keeps it.
-  function toggle() {
+  function toggle(hadFocus = false) {
     lastToggle = performance.now();
     if (isOpen) { close(false); return true; }
-    if (!document.hasFocus()) return false;
+    if (!hadFocus && !document.hasFocus()) return false;
     open();
     return true;
   }
@@ -246,11 +264,16 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
   // own listeners (argon loads as the page starts), so the page never sees these either.
   function onKey(e) {
     watchShortcut(e);
-    if (!isOpen) return;
+    if (!isOpen) {
+      // The rest of the key press that closed the palette (Enter's keypress, its key release) lands here once the
+      // frame is gone. It was meant for the palette: don't let it press a link or button on the page.
+      if (e.type !== 'keydown' && performance.now() < closedAt + 300) { e.preventDefault(); e.stopImmediatePropagation(); }
+      return;
+    }
     e.stopImmediatePropagation();
     if (e.type !== 'keydown' || e.isComposing) return;
     if (e.key === 'Escape') { e.preventDefault(); return close(false); }
-    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.isTrusted && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       if (pending) pending.seed += e.key;
       else tell({ type: 'keys', text: e.key });
@@ -298,10 +321,12 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
   ping();
 
   // Going back to a page from the back/forward cache shouldn't bring the palette back with it.
-  addEventListener('pagehide', () => close(true));
+  function onPageHide() { close(true); dropFrame(); }
+  addEventListener('pagehide', onPageHide);
 
   function destroy() {
-    close(true);
+    onPageHide();
+    removeEventListener('pagehide', onPageHide);
     for (const type of ['keydown', 'keyup', 'keypress']) removeEventListener(type, onKey, true);
     removeEventListener('focusin', onFocusIn, true);
     clearInterval(pinger);
@@ -315,7 +340,7 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
   }
 
   window.__argon = { alive, destroy, toggle };
-  document.querySelectorAll?.('argon-palette').forEach((el) => el !== host && el.remove());
+  document.querySelectorAll?.('[data-argon]').forEach((el) => el !== host && el.remove());
 
   // argon's new tab, opened by Ctrl+T in place of a blank tab the keyboard couldn't reach: open right away.
   if (location.protocol === 'chrome-extension:' && location.hash === '#palette') {
@@ -325,5 +350,5 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
   }
   // Loaded with the page (as it starts loading): wait for Ctrl+T. Injected later by Ctrl+T itself, on a page
   // that was open before argon was installed: open right away, in the same step.
-  return document.readyState === 'loading' ? true : toggle();
+  return document.readyState === 'loading' ? true : toggle(focused);
 })();
