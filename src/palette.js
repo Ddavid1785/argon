@@ -488,6 +488,15 @@ input::selection { background: color-mix(in srgb, var(--accent) 38%, transparent
     e.stopImmediatePropagation();
   }
 
+  // Text you type, paste or compose also arrives as these events, carrying the characters in `e.data`. Stopped
+  // at the window like the keys above, so the page never sees them (the text still goes into the field).
+  const TEXT_EVENTS = ['beforeinput', 'input', 'textInput', 'compositionstart', 'compositionupdate', 'compositionend', 'paste', 'cut', 'copy'];
+  function onText(e) {
+    if (!isOpen || !e.composedPath().includes(host)) return;
+    e.stopImmediatePropagation();
+    if (e.type === 'input') onInput(e); // stopped before it reaches the field, so handle it here
+  }
+
   function handleKey(e) {
     if (e.isComposing) return;
     const k = e.key;
@@ -529,7 +538,6 @@ input::selection { background: color-mix(in srgb, var(--accent) 38%, transparent
   // Scrolling over the backdrop shouldn't scroll the page underneath.
   backdrop?.addEventListener('wheel', (e) => e.preventDefault(), { passive: false });
 
-  input.addEventListener('input', onInput);
   // Some pages pull focus back to themselves; keep it in the palette while it's open.
   input.addEventListener('blur', () => {
     if (isOpen && document.hasFocus()) requestAnimationFrame(() => isOpen && input.focus({ preventScroll: true }));
@@ -605,6 +613,7 @@ input::selection { background: color-mix(in srgb, var(--accent) 38%, transparent
   // ---------- Wiring ----------
 
   for (const type of ['keydown', 'keyup', 'keypress']) addEventListener(type, onKey, true);
+  for (const type of TEXT_EVENTS) addEventListener(type, onText, true);
 
   function onMessage(msg, _sender, reply) {
     if (msg?.type !== 'toggle') return;
@@ -641,6 +650,7 @@ input::selection { background: color-mix(in srgb, var(--accent) 38%, transparent
   function destroy() {
     close(true);
     for (const type of ['keydown', 'keyup', 'keypress']) removeEventListener(type, onKey, true);
+    for (const type of TEXT_EVENTS) removeEventListener(type, onText, true);
     clearInterval(pinger);
     removeEventListener('focus', ping);
     try {

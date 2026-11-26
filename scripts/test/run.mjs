@@ -1,5 +1,5 @@
 // argon's test suite: real browser, real extension, real keys. Run with `npm test`.
-// Google suggestions need the network; everything else works offline.
+// Google suggestions (off by default, turned on in one test) need the network; everything else works offline.
 import { launch, sleep } from './cdp.mjs';
 
 const results = [];
@@ -56,6 +56,41 @@ try {
     check(g > 0, 'the Google search row is listed', kinds(s));
     check(kinds(s).slice(0, g).every((k) => ['url', 'page', 'history', 'tab'].includes(k)), 'only history and tabs come before Google', kinds(s));
     check(s.rows.length <= 7, 'at most 7 rows', s.rows.length);
+  });
+
+  await test('Google suggestions are off until you turn them on', async () => {
+    await b.background(`self.__sent = []; self.__fetch ??= fetch; self.fetch = (u, o) => { __sent.push(String(u)); return __fetch(u, o); }; 1`);
+    await p.clear();
+    await p.type('how to');
+    await sleep(600);
+    const sent = await b.background('__sent');
+    check(!sent.some((u) => u.includes('suggestqueries')), 'nothing is sent to Google while you type', sent);
+    await p.clear();
+    await p.type('>google sugg');
+    const s = await p.until((x) => x.rows[0]?.text.includes('Turn On Google Suggestions'));
+    check(s.rows[0]?.text.includes('Turn On Google Suggestions'), 'a command offers to turn them on', s.rows.map((r) => r.text));
+    await p.key('Enter');
+    await sleep(300);
+    check((await b.background(`chrome.storage.local.get('suggestions').then((r) => r.suggestions)`)) === true, 'Enter turns them on');
+    await sleep(500);
+    await p.toggle();
+    await p.until((x) => x.open);
+    await p.type('how to');
+    const t = await p.until((x) => kinds(x).includes('suggest'), 4000);
+    check(kinds(t).includes('suggest'), 'suggestions show once they are on', kinds(t));
+    check((await b.background('__sent')).some((u) => u.includes('suggestqueries')), 'and only then go to Google');
+    // Back off, as the rest of these tests expect.
+    await p.clear();
+    await p.type('>google sugg');
+    await p.until((x) => x.rows[0]?.text.includes('Turn Off Google Suggestions'));
+    await p.key('Enter');
+    await sleep(300);
+    check((await b.background(`chrome.storage.local.get('suggestions').then((r) => r.suggestions)`)) === false, 'the same command turns them off');
+    await sleep(500);
+    await p.toggle();
+    await p.until((x) => x.open);
+    await p.type('you');
+    await p.until((x) => x.rows[0]?.text.startsWith('youtube.com'));
   });
 
   await test('Tab and Shift+Tab cycle through suggestions and wrap around', async () => {
@@ -135,11 +170,14 @@ try {
     check(/^Google/.test(s.rows[0]?.text) && /GitHub/.test(s.rows[1]?.text), '"!g" suggests Google, then GitHub', s.rows.slice(0, 2));
   });
 
-  await test('Pages never see keys typed into the palette', async () => {
-    await p.eval(`window.__keys = 0; for (const t of ['keydown', 'keyup', 'keypress']) window.addEventListener(t, () => window.__keys++, true); 1`);
+  await test('Pages never see what you type into the palette', async () => {
+    // Key events, and the text-input events that carry the typed characters in `data`.
+    await p.eval(`window.__seen = []; for (const t of ['keydown', 'keyup', 'keypress', 'beforeinput', 'input', 'textInput', 'compositionstart', 'compositionupdate'])
+      window.addEventListener(t, (e) => window.__seen.push(t + ':' + (e.data ?? e.key ?? '')), true); 1`);
     await p.clear();
     await p.type('jk ');
-    check((await p.eval('window.__keys')) === 0, 'no keys reached the page', await p.eval('window.__keys'));
+    const seen = await p.eval('window.__seen');
+    check(seen.length === 0, 'nothing you typed reached the page', seen);
   });
 
   await test('Esc closes, even when focus is elsewhere', async () => {

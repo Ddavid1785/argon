@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **Google suggestions are opt-in.** Nothing you type goes to Google until you run **Turn On Google Suggestions** (the same command turns them off).
+- **Pages can't read what you type.** Text typed, pasted or composed into the palette no longer reaches the page through input, paste or composition events.
+
 ## v1.5
 
 - **Command mode.** Type `>` or `-` for tab and window commands: pin, duplicate, mute, reload, close, copy link (plain or Markdown), picture-in-picture, move to new window, reopen closed tab, close others / to the right, unload inactive tabs, zoom, incognito, and Helium's settings pages. Typing a command's name works without the `>` too.

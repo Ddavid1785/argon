@@ -76,7 +76,7 @@ Works in any Chromium browser; made for [Helium](https://helium.computer).
 <summary><b>Privacy</b></summary>
 <br>
 
-No analytics, accounts or servers. Your history never leaves your browser. argon only fetches Google's suggestions for what you type (`suggestqueries.google.com`) and Helium's public bang list every few days (`services.helium.imput.net`).
+No analytics, accounts or servers. Your history never leaves your browser, and the page you're on never sees what you type into the palette. Out of the box, argon only fetches Helium's public bang list every few days (`services.helium.imput.net`). Google suggestions, which send what you type to `suggestqueries.google.com` as you type, are off until you turn them on with the **Turn On Google Suggestions** command (type `>` to find it).
 
 </details>
 

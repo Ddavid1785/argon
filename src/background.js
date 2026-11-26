@@ -153,8 +153,17 @@ const COMMANDS = [
   { id: 'downloads', icon: 'download', title: 'Open Downloads', words: 'downloads', url: 'chrome://downloads' },
   { id: 'extensions', icon: 'puzzle', title: 'Open Extensions', words: 'extensions addons', url: 'chrome://extensions' },
   { id: 'shortcuts', icon: 'keyboard', title: 'Keyboard Shortcuts', words: 'keyboard shortcuts keys hotkeys', url: 'chrome://extensions/shortcuts' },
-  { id: 'settings', icon: 'gear', title: 'Browser Settings', words: 'settings preferences options', url: 'chrome://settings' }
+  { id: 'settings', icon: 'gear', title: 'Browser Settings', words: 'settings preferences options', url: 'chrome://settings' },
+  { id: 'suggestions', icon: 'search', title: () => (suggestionsOn ? 'Turn Off Google Suggestions' : 'Turn On Google Suggestions'),
+    words: 'google search suggestions autocomplete privacy settings' }
 ];
+
+// Google suggestions send what you type to Google as you type, so they're off until you turn them on.
+let suggestionsOn = false;
+const settingsReady = chrome.storage.local.get('suggestions').then((r) => { suggestionsOn = r.suggestions === true; });
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === 'local' && changes.suggestions) suggestionsOn = changes.suggestions.newValue === true;
+});
 
 function commandRows(text, origin) {
   const terms = text.toLowerCase().split(/\s+/).filter(Boolean);
@@ -206,6 +215,7 @@ async function runCommand(id, tabId) {
     case 'zoom-reset': return chrome.tabs.setZoom(t.id, 0);
     case 'window': return chrome.windows.create({});
     case 'incognito': return chrome.windows.create({ incognito: true });
+    case 'suggestions': return chrome.storage.local.set({ suggestions: (suggestionsOn = !suggestionsOn) });
     default: return cmd.url && chrome.tabs.create({ url: cmd.url, windowId: t?.windowId, index: t ? t.index + 1 : undefined });
   }
 }
@@ -451,6 +461,7 @@ async function query(raw, tabId) {
   const q = raw.replace(/^\s+/, '').replace(/\s+/g, ' ');
   const trimmed = q.trim();
   if (!trimmed) return recent(tabId);
+  await settingsReady;
   const here = () => (tabId != null ? chrome.tabs.get(tabId).catch(() => null) : null);
 
   // Command mode: ">" or "-" lists everything argon can do to this tab and the browser ("-5*2" is still math).
@@ -598,6 +609,8 @@ const suggestCache = new Map();
 let suggestAbort = null;
 
 async function suggest(raw) {
+  await settingsReady;
+  if (!suggestionsOn) return [];
   const q = raw.trim().replace(/\s+/g, ' ');
   if (!q || looksLikeUrl(q) || /(^|\s)!\S*$/.test(q)) return [];
   // With a bang, suggest searches for the words around it, on the bang's site.
