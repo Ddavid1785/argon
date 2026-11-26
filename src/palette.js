@@ -28,7 +28,10 @@
   width: min(680px, calc(100vw - 32px)); height: min(367px, calc(100vh - 32px)); border-radius: 16px;
   backdrop-filter: blur(36px) saturate(1.8); -webkit-backdrop-filter: blur(36px) saturate(1.8);
 }
-iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin: 0; padding: 0; background: transparent; color-scheme: normal; }
+iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin: 0; padding: 0; background: transparent;
+  /* Stated outright, and the same in the frame: if a page's own color scheme (say, a dark-only site) left the frame and
+     its page disagreeing, the browser would paint the frame solid and hide the page behind it. */
+  color-scheme: light dark; }
 /* After a copy: a small note at the bottom of the page, gone by itself. */
 .toast { display: none; position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%);
   padding: 9px 16px; border-radius: 10px; background: rgba(250, 250, 251, 0.84); color: #1d1d1f;
