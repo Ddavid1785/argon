@@ -113,8 +113,7 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
 
   let isOpen = false;
   let lastFocus = null;
-  let closedAt = -1e9;
-  let closedBy = null;  // the key (its code) whose press closed the palette from inside the frame
+  let closedBy = null;  // the key (its code) whose press closed the palette, until it's let go
 
   function attach() {
     if (!host.isConnected) (document.documentElement || document).appendChild(host);
@@ -154,7 +153,6 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
   function close(navigating, note) {
     if (!isOpen) return;
     isOpen = false;
-    closedAt = performance.now();
     closedBy = null;
     pending = null;
     // The page takes the keyboard back first: removing the frame that has it would leave nothing focused, and the
@@ -272,14 +270,20 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
   function onKey(e) {
     watchShortcut(e);
     if (!isOpen) {
-      // The rest of the key press that closed the palette (Enter's keypress, its key release) lands here once the
-      // frame is gone. It was meant for the palette: don't let it press a link or button on the page.
-      if (e.type !== 'keydown' && e.code === closedBy && performance.now() < closedAt + 300) { e.preventDefault(); e.stopImmediatePropagation(); }
+      // The rest of the key press that closed the palette (Enter's keypress, its repeats while held, its release)
+      // lands here once the frame is gone. It was meant for the palette: don't let it press a link or button on
+      // the page. A new press, of that key or any other, is the page's again.
+      if (!closedBy || !e.isTrusted) return;
+      if (e.type === 'keydown' && !e.repeat) { closedBy = null; return; }
+      if (e.code !== closedBy) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.type === 'keyup') closedBy = null;
       return;
     }
     e.stopImmediatePropagation();
     if (!e.isTrusted || e.type !== 'keydown' || e.isComposing) return; // keys the page made up don't count
-    if (e.key === 'Escape') { e.preventDefault(); return close(false); }
+    if (e.key === 'Escape') { e.preventDefault(); close(false); closedBy = e.code; return; }
     if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       if (pending) pending.seed += e.key;
@@ -350,7 +354,8 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
   // A palette left by argon before it was reloaded (that copy can't be reached to clean up after itself). Only
   // argon's own hosts, recognized by their closed shadow root, never an element of the page's.
   document.querySelectorAll?.('div[data-argon]').forEach((el) => {
-    if (el !== host && chrome.dom?.openOrClosedShadowRoot(el)?.querySelector('.glass')) el.remove();
+    // Closed (the page can't see it), and with argon's glass inside.
+    if (el !== host && !el.shadowRoot && chrome.dom?.openOrClosedShadowRoot(el)?.querySelector('.root > .glass')) el.remove();
   });
 
   // argon's new tab, opened by Ctrl+T in place of a blank tab the keyboard couldn't reach: open right away.

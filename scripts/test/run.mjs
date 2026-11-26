@@ -387,13 +387,16 @@ try {
   await test('A key typed into the page right after Esc still reaches it', async () => {
     const h = await b.page('https://example.com/');
     await sleep(800);
-    await h.eval(`(() => { const i = document.createElement('input'); document.body.append(i); i.focus(); return 1; })()`);
+    await h.eval(`(() => { const i = document.createElement('input'); document.body.append(i); i.focus();
+      window.__keys = []; for (const t of ['keydown', 'keyup']) addEventListener(t, (e) => __keys.push(t + ':' + e.key), true); return 1; })()`);
     await h.toggle();
     await h.until((x) => x.open);
     await h.key('Escape');
     await h.key('x');
     await sleep(100);
     check((await h.eval(`document.querySelector('input').value`)) === 'x', 'the page\'s field got it', await h.eval(`document.querySelector('input').value`));
+    const keys = await h.eval('__keys');
+    check(!keys.some((k) => k.endsWith(':Escape')), 'but none of the Esc that closed the palette', keys);
     await h.closeTarget();
   });
 

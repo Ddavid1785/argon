@@ -213,7 +213,8 @@ export class Page {
       const attrs = n.attributes || [];
       const attr = (name) => (attrs.indexOf(name) >= 0 ? attrs[attrs.indexOf(name) + 1] : null);
       const cls = attr('class') || '';
-      if (n.nodeName === 'DIV' && attrs.includes('data-argon')) {
+      // argon's host: its shadow root is closed (a page's own look-alike element doesn't count).
+      if (n.nodeName === 'DIV' && attrs.includes('data-argon') && n.shadowRoots?.some((r) => r.shadowRootType === 'closed')) {
         inPalette = true;
         out.open = !/display:\s*none/.test(attr('style') || '');
       }

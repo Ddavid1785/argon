@@ -259,7 +259,8 @@
       // The calculator's answer: copy it.
       if (row.kind === 'answer' && row.copy) {
         // Not the answer itself in the note: the note is shown in the page.
-        return void copyText(row.copy).then(() => close(false, 'Answer copied'));
+        const key = closingKey;
+        return void copyText(row.copy).then(() => close(false, 'Answer copied', null, key));
       }
       if (row.kind === 'command') return runCommand(row);
     }
@@ -284,7 +285,8 @@
   function runCommand(row) {
     if (row.id === 'copy' || row.id === 'copy-md') {
       const text = row.id === 'copy' ? row.url : `[${(row.pageTitle || row.url).replace(/([[\]])/g, '\\$1')}](${row.url})`;
-      return void copyText(text).then(() => close(false, row.id === 'copy' ? 'Link copied' : 'Markdown link copied'));
+      const key = closingKey;
+      return void copyText(text).then(() => close(false, row.id === 'copy' ? 'Link copied' : 'Markdown link copied', null, key));
     }
     if (row.id === 'pip') {
       close(false);
@@ -396,14 +398,15 @@
 
   // `note`: a short message (like "Link copied") the page script shows for a moment after the palette closes.
   // `then`: a message for argon's background, sent by the page script once this frame is gone.
-  function close(navigating, note, then) {
+  // `key`: the key whose press closed it, when that was a key press (closingKey, unless it finished later).
+  function close(navigating, note, then, key = closingKey) {
     if (!isOpen) return;
     isOpen = false;
     root.inert = true;
     document.documentElement.classList.remove('open');
     seq++;
     input.blur();
-    tell({ type: 'close', navigating, note, then, key: closingKey });
+    tell({ type: 'close', navigating, note, then, key });
   }
 
   function onPortMessage(msg) {
