@@ -182,10 +182,31 @@ export class Page {
     await this.key('Backspace');
   }
 
-  // The palette lives in a closed shadow root; DevTools can still see inside it.
+  // The palette's frame (argon's own page) runs in a process of its own on web pages, so DevTools reaches it as a
+  // separate target. On argon's new tab it's in the same process, and the page's document already includes it.
+  async frame() {
+    if (this.frameSession) {
+      const ok = await this.c.send('Runtime.evaluate', { expression: '1' }, this.frameSession, 2000).then(() => true, () => false);
+      if (ok) return this.frameSession;
+      this.frameSession = null;
+    }
+    const tab = await this.tabId();
+    const { targetInfos } = await this.c.send('Target.getTargets');
+    for (const t of targetInfos.filter((t) => t.type === 'iframe' && t.url.includes('/src/palette.html'))) {
+      const { sessionId } = await this.c.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+      const r = await this.c.send('Runtime.evaluate', { expression: 'chrome.tabs.getCurrent().then((t) => t?.id)', awaitPromise: true, returnByValue: true }, sessionId);
+      if (r.result.value === tab) return (this.frameSession = sessionId);
+      await this.c.send('Target.detachFromTarget', { sessionId });
+    }
+    return null;
+  }
+
+  // The page script's host is in a closed shadow root, the palette in its frame; DevTools can see inside both.
   async palette() {
     const { root } = await this.send('DOM.getDocument', { depth: -1, pierce: true });
-    const out = { open: false, rows: [], sel: -1, inputId: null };
+    const fs = await this.frame();
+    const frameRoot = fs && (await this.c.send('DOM.getDocument', { depth: -1, pierce: true }, fs).catch(() => null))?.root;
+    const out = { open: false, rows: [], sel: -1, inputId: null, inputSession: this.s };
     const text = (n) => (n.nodeType === 3 ? n.nodeValue : '') + (n.children || []).map(text).join('') + (n.shadowRoots || []).map(text).join('');
     const walk = (n, inPalette) => {
       const attrs = n.attributes || [];
@@ -196,15 +217,19 @@ export class Page {
       }
       // Showing only a "Copied" note isn't open.
       if (inPalette && /\broot\b/.test(cls) && /\btoasting\b/.test(cls)) out.open = false;
-      if (inPalette && n.nodeName === 'INPUT') out.inputId = n.backendNodeId;
+      if (inPalette && n.nodeName === 'INPUT') { out.inputId = n.backendNodeId; out.inputSession = session; }
       if (inPalette && n.nodeName === 'LI') {
         if (/\bsel\b/.test(cls)) out.sel = out.rows.length;
         out.rows.push({ kind: (cls.match(/kind-(\w+)/) || [])[1], text: text(n).trim() });
       }
       (n.children || []).forEach((m) => walk(m, inPalette));
       (n.shadowRoots || []).forEach((m) => walk(m, inPalette));
+      if (n.contentDocument) walk(n.contentDocument, inPalette);
     };
+    let session = this.s;
     walk(root, false);
+    session = fs;
+    if (frameRoot) walk(frameRoot, true);
     return out;
   }
 
@@ -212,8 +237,8 @@ export class Page {
   async field() {
     const p = await this.palette();
     if (!p.inputId) return null;
-    const { object } = await this.send('DOM.resolveNode', { backendNodeId: p.inputId });
-    const r = await this.send('Runtime.callFunctionOn', { objectId: object.objectId, returnByValue: true, functionDeclaration: 'function () { return [this.value, this.selectionStart, this.selectionEnd]; }' });
+    const { object } = await this.c.send('DOM.resolveNode', { backendNodeId: p.inputId }, p.inputSession);
+    const r = await this.c.send('Runtime.callFunctionOn', { objectId: object.objectId, returnByValue: true, functionDeclaration: 'function () { return [this.value, this.selectionStart, this.selectionEnd]; }' }, p.inputSession);
     return r.result.value;
   }
 

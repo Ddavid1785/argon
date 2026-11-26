@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Google suggestions are opt-in.** Nothing you type goes to Google until you run **Turn On Google Suggestions** (the same command turns them off).
-- **Fewer ways for pages to read what you type.** Text typed, pasted or composed into the palette no longer reaches the page through input, paste or composition events.
+- **Pages can't read what you type.** The palette now runs in argon's own page, in a frame over the page you're on. The page can't see into it: no keys, input events, selection, find-in-page or drag and drop. It looks the same; the first open on a page takes about 10 ms longer while the frame loads.
 
 ## v1.5
 

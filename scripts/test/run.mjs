@@ -178,9 +178,14 @@ try {
     await p.eval(`window.__seen = []; for (const t of ['keydown', 'keyup', 'keypress', 'beforeinput', 'input', 'textInput', 'compositionstart', 'compositionupdate'])
       window.addEventListener(t, (e) => window.__seen.push(t + ':' + (e.data ?? e.key ?? '')), true); 1`);
     await p.clear();
-    await p.type('jk ');
+    await p.type('zqxj ');
     const seen = await p.eval('window.__seen');
     check(seen.length === 0, 'nothing you typed reached the page', seen);
+    check((await p.field())?.[0] === 'zqxj ', 'while it all went into the field', await p.field());
+    // Selecting it all, or searching the page for it, doesn't give it away either.
+    await p.key('a', { ctrl: true });
+    const leaks = await p.eval(`[getSelection().toString(), window.find('zqxj'), document.body.innerText.includes('zqxj')]`);
+    check(leaks.every((x) => !x), 'selection and find-in-page show nothing', leaks);
   });
 
   await test('Esc closes, even when focus is elsewhere', async () => {

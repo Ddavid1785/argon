@@ -47,7 +47,7 @@
   },
   "web_accessible_resources": [
     {
-      "resources": ["_favicon/*"],
+      "resources": ["_favicon/*", "src/palette.html"],
       "matches": ["<all_urls>"]
     }
   ]

@@ -65,7 +65,7 @@ Works in any Chromium browser; made for [Helium](https://helium.computer).
 <summary><b>How it works</b></summary>
 <br>
 
-- **On the page itself.** A closed shadow root in the browser's top layer: pages can't restyle it, it sits above fullscreen video, and it hears keys before the page does.
+- **On the page itself, but out of its reach.** A closed shadow root in the browser's top layer (pages can't restyle it, and it sits above fullscreen video) holds a frame with argon's own page in it. The palette runs in that frame, so the page can't read what you type: not your keys, not the field, not a select-all or find-in-page.
 - **Never waiting.** The browser swallows Ctrl+T's key press, but the release still reaches the page, so argon opens right there without asking its background worker.
 - **Where it can't draw** (browser pages, the Web Store), Ctrl+T opens argon's new tab with the palette instead.
 - **Bangs, the Helium way**, following [Helium's own patch](https://github.com/imputnet/helium/blob/main/patches/helium/core/add-native-bangs.patch).
@@ -76,7 +76,7 @@ Works in any Chromium browser; made for [Helium](https://helium.computer).
 <summary><b>Privacy</b></summary>
 <br>
 
-No analytics, accounts or servers. Your history never leaves your browser. The page you're on doesn't receive your key presses or typing events while the palette is open, though a determined page can still read the field's selected text. Out of the box, argon only fetches Helium's public bang list every few days (`services.helium.imput.net`). Google suggestions, which send what you type to `suggestqueries.google.com` as you type, are off until you turn them on with the **Turn On Google Suggestions** command (type `>` to find it).
+No analytics, accounts or servers. Your history never leaves your browser, and the page you're on can't see what you type into the palette. Out of the box, argon only fetches Helium's public bang list every few days (`services.helium.imput.net`). Google suggestions, which send what you type to `suggestqueries.google.com` as you type, are off until you turn them on with the **Turn On Google Suggestions** command (type `>` to find it).
 
 </details>
 
