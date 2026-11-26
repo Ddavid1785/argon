@@ -86,6 +86,9 @@ try {
     await p.key('Enter');
     await sleep(300);
     check((await b.background(`chrome.storage.local.get('suggestions').then((r) => r.suggestions)`)) === false, 'the same command turns them off');
+    // A second palette still showing "Turn Off" can't flip them back on.
+    await b.background(`openRow({ kind: 'command', id: 'suggestions', on: false })`);
+    check((await b.background(`chrome.storage.local.get('suggestions').then((r) => r.suggestions)`)) === false, 'an old "Turn Off" row keeps them off');
     await sleep(500);
     await p.toggle();
     await p.until((x) => x.open);

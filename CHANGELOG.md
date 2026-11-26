@@ -3,7 +3,7 @@
 ## Unreleased
 
 - **Google suggestions are opt-in.** Nothing you type goes to Google until you run **Turn On Google Suggestions** (the same command turns them off).
-- **Pages can't read what you type.** Text typed, pasted or composed into the palette no longer reaches the page through input, paste or composition events.
+- **Fewer ways for pages to read what you type.** Text typed, pasted or composed into the palette no longer reaches the page through input, paste or composition events.
 
 ## v1.5
 

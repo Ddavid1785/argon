@@ -97,7 +97,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
 
 // An open tab is switched to rather than opened again. Leaving a blank tab for it closes the blank tab.
 async function openRow(row, mode, tabId) {
-  if (row.kind === 'command') return runCommand(row.id, tabId);
+  if (row.kind === 'command') return runCommand(row.id, tabId, row);
   if (row.kind !== 'tab') return open(row.url, mode, tabId);
   const target = await chrome.tabs.get(row.tabId).catch(() => null);
   if (!target) return open(row.url, mode, tabId);
@@ -163,6 +163,7 @@ let suggestionsOn = false;
 const settingsReady = chrome.storage.local.get('suggestions').then((r) => { suggestionsOn = r.suggestions === true; });
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === 'local' && changes.suggestions) suggestionsOn = changes.suggestions.newValue === true;
+  if (!suggestionsOn) suggestAbort?.abort();
 });
 
 function commandRows(text, origin) {
@@ -177,6 +178,8 @@ function commandRows(text, origin) {
     })
     .map((c) => ({
       kind: 'command', id: c.id, icon: c.icon, title: c.title, page: !!c.page,
+      // The suggestions row says which way it switches, so an old row can't flip the setting back.
+      ...(c.id === 'suggestions' ? { on: !suggestionsOn } : {}),
       // What page commands need to do their work in the page.
       ...(c.page ? { url: origin.url, pageTitle: origin.title } : {})
     }));
@@ -188,7 +191,7 @@ function namedCommand(phrase, origin) {
   return commandRows(phrase, origin).find((c) => c.title.toLowerCase().startsWith(phrase)) || null;
 }
 
-async function runCommand(id, tabId) {
+async function runCommand(id, tabId, row) {
   const t = tabId != null ? await chrome.tabs.get(tabId).catch(() => null) : null;
   const cmd = COMMANDS.find((c) => c.id === id);
   if (!cmd || (cmd.tab && !t)) return;
@@ -215,7 +218,7 @@ async function runCommand(id, tabId) {
     case 'zoom-reset': return chrome.tabs.setZoom(t.id, 0);
     case 'window': return chrome.windows.create({});
     case 'incognito': return chrome.windows.create({ incognito: true });
-    case 'suggestions': return chrome.storage.local.set({ suggestions: (suggestionsOn = !suggestionsOn) });
+    case 'suggestions': return chrome.storage.local.set({ suggestions: (suggestionsOn = row?.on === true) });
     default: return cmd.url && chrome.tabs.create({ url: cmd.url, windowId: t?.windowId, index: t ? t.index + 1 : undefined });
   }
 }
@@ -626,6 +629,7 @@ async function suggest(raw) {
 }
 
 async function googleSuggest(q) {
+  if (!suggestionsOn) return []; // turned off while a bang lookup was pending
   if (suggestCache.has(q)) return suggestCache.get(q);
   suggestAbort?.abort();
   const ctrl = (suggestAbort = new AbortController());
