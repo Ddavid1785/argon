@@ -264,13 +264,17 @@
       if (row.kind === 'command') return runCommand(row);
     }
     const mode = modeFor(e);
+    let msg;
     // Alt+Enter: search Google for exactly what you typed, whatever is selected.
-    if (e.altKey && typed.trim()) send({ type: 'open', url: 'https://www.google.com/search?q=' + encodeURIComponent(typed.trim()).replace(/%20/g, '+'), mode });
-    else if (row && rowsFor === typed) send({ type: 'open', row, mode });
+    if (e.altKey && typed.trim()) msg = { type: 'open', url: 'https://www.google.com/search?q=' + encodeURIComponent(typed.trim()).replace(/%20/g, '+'), mode };
+    else if (row && rowsFor === typed) msg = { type: 'open', row, mode };
     // Enter pressed before the results for the last letters came back: let argon rank what you typed.
-    else if (typed.trim()) send({ type: 'go', q: typed, mode });
+    else if (typed.trim()) msg = { type: 'go', q: typed, mode };
     else return;
-    close(mode === 'here' || mode === 'new');
+    // Leaving in this tab: the page script removes this frame first, then asks for it.
+    if (mode === 'here') return close(true, null, { ...msg, tabId });
+    send(msg);
+    close(mode === 'new');
   }
 
   // ---------- Commands ----------
@@ -319,7 +323,14 @@
 
   // ---------- Keyboard ----------
 
-  document.addEventListener('keydown', (e) => isOpen && handleKey(e));
+  // The key being handled, so the page script can keep the rest of its press (keypress, release) off the page
+  // if it closes the palette.
+  let closingKey = null;
+  document.addEventListener('keydown', (e) => {
+    if (!isOpen) return;
+    closingKey = e.code;
+    try { handleKey(e); } finally { closingKey = null; }
+  });
 
   function handleKey(e) {
     if (e.isComposing) return;
@@ -369,6 +380,7 @@
   // `seed`: letters you typed before the palette was ready.
   function open(seed, video) {
     isOpen = true;
+    root.inert = false;
     document.documentElement.classList.add('open');
     hasVideo = video;
     typed = seed;
@@ -383,18 +395,20 @@
   }
 
   // `note`: a short message (like "Link copied") the page script shows for a moment after the palette closes.
-  function close(navigating, note) {
+  // `then`: a message for argon's background, sent by the page script once this frame is gone.
+  function close(navigating, note, then) {
     if (!isOpen) return;
     isOpen = false;
+    root.inert = true;
     document.documentElement.classList.remove('open');
     seq++;
     input.blur();
-    tell({ type: 'close', navigating, note });
+    tell({ type: 'close', navigating, note, then, key: closingKey });
   }
 
   function onPortMessage(msg) {
     if (msg.type === 'open') open(msg.seed || '', !!msg.video);
-    else if (msg.type === 'closed') { isOpen = false; seq++; input.blur(); document.documentElement.classList.remove('open'); }
+    else if (msg.type === 'closed') { isOpen = false; seq++; input.blur(); root.inert = true; document.documentElement.classList.remove('open'); }
     // Letters typed in the page while this frame was getting the keyboard.
     else if (msg.type === 'keys' && isOpen) {
       input.value = typed = input.value.slice(0, input.selectionStart) + msg.text;

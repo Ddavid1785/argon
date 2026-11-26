@@ -1,6 +1,12 @@
 // argon's test suite: real browser, real extension, real keys. Run with `npm test`.
 // Google suggestions (off by default, turned on in one test) need the network; everything else works offline.
+import http from 'node:http';
 import { launch, sleep } from './cdp.mjs';
+
+// A plain http page, for the palette on pages that aren't a secure context.
+const server = http.createServer((_req, res) => res.end('<!doctype html><title>Plain http</title><p>Plain http'));
+await new Promise((r) => server.listen(0, '127.0.0.1', r));
+const HTTP_PAGE = `http://plain-http.test:${server.address().port}/`;
 
 const results = [];
 let current = '';
@@ -222,6 +228,7 @@ try {
     await p.key('Control', {}, { down: false });
     await p.type('wea'); // typed before the background answered
     await p.toggle();
+    await p.until((x) => x.open);
     const f = await p.field();
     check(f?.[0]?.startsWith('wea'), 'the field starts with what you typed', f);
     const s = await p.until((x) => x.rows.some((r) => r.text.includes('weather rochester')));
@@ -341,8 +348,9 @@ try {
   });
 
   await test('Works on plain http pages too', async () => {
-    const h = await b.page('http://example.com/');
+    const h = await b.page(HTTP_PAGE);
     await sleep(800);
+    check((await h.eval('isSecureContext')) === false, 'the page really is plain http');
     await h.toggle();
     check((await h.until((x) => x.open)).open, 'the palette opens');
     await h.key('Escape');
@@ -357,11 +365,53 @@ try {
     await h.key('Escape');
     await sleep(300);
     await h.eval('window.__kept = 1');
-    await h.eval(`location.href = 'https://example.org/'; 1`);
+    await h.eval(`location.href = 'https://example.org/'; 1`).catch(() => {});
     await h.loaded('https://example.org/');
-    await h.eval('history.back(); 1');
+    await h.eval('history.back(); 1').catch(() => {});
     await h.loaded('https://example.com/');
     check((await h.eval('window.__kept')) === 1, 'going back restores the page from the cache', await h.eval('window.__kept'));
+    // Shift+Enter leaves in this same tab, straight from the palette.
+    await sleep(500);
+    await h.toggle();
+    await h.until((x) => x.open);
+    await h.type('example.net');
+    await sleep(300);
+    await h.key('Enter', { shift: true });
+    await h.loaded('https://example.net/');
+    await h.eval('history.back(); 1').catch(() => {});
+    await h.loaded('https://example.com/');
+    check((await h.eval('window.__kept')) === 1, 'also after Shift+Enter opened a page in this tab', await h.eval('window.__kept'));
+    await h.closeTarget();
+  });
+
+  await test('A key typed into the page right after Esc still reaches it', async () => {
+    const h = await b.page('https://example.com/');
+    await sleep(800);
+    await h.eval(`(() => { const i = document.createElement('input'); document.body.append(i); i.focus(); return 1; })()`);
+    await h.toggle();
+    await h.until((x) => x.open);
+    await h.key('Escape');
+    await h.key('x');
+    await sleep(100);
+    check((await h.eval(`document.querySelector('input').value`)) === 'x', 'the page\'s field got it', await h.eval(`document.querySelector('input').value`));
+    await h.closeTarget();
+  });
+
+  await test('A copy of the palette a page embeds itself does nothing', async () => {
+    const h = await b.page('https://example.com/');
+    await sleep(800);
+    await h.eval(`(() => { const f = document.createElement('iframe'); f.src = 'chrome-extension://${b.extensionId}/src/palette.html#n=guess'; document.body.append(f); return 1; })()`);
+    await sleep(800);
+    const { targetInfos } = await b.c.send('Target.getTargets');
+    const t = targetInfos.find((x) => x.url.endsWith('#n=guess'));
+    const { sessionId } = await b.c.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+    const r = await b.c.send('Runtime.evaluate', { returnByValue: true, expression: `document.querySelector('.root').inert` }, sessionId);
+    check(r.result.value === true, 'it stays inert', r.result.value);
+    // ...and the real palette still opens next to it.
+    await h.toggle();
+    const s = await h.until((x) => x.open);
+    check(s.open, 'the real palette still opens');
+    await h.key('Escape');
     await h.closeTarget();
   });
 
@@ -396,6 +446,7 @@ try {
   });
 } finally {
   b.close();
+  server.close();
 }
 
 const failed = results.filter((r) => !r.ok);

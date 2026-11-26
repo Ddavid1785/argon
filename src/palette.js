@@ -66,14 +66,15 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
   const toastEl = root.querySelector('.toast');
   let toastTimer = 0;
 
-  // The frame is made each time you open the palette, and removed when it closes.
-  // Its address carries a one-off code: only the frame with this code is let in (see onConnect).
-  const code = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
+  // The frame is made each time you open the palette, and removed when it closes. Its address carries a one-off
+  // code, new for each frame: only the frame with the current code is let in (see onConnect).
+  let code = null;
   let frame = null;
   let port = null;      // to the palette in the frame, once it said hello
   let pending = null;   // an open waiting for the frame to be ready
   function makeFrame() {
     if (frame) return;
+    code = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, '0')).join('');
     frame = document.createElement('iframe');
     frame.allow = 'clipboard-write';
     frame.src = chrome.runtime.getURL('src/palette.html') + '#n=' + code;
@@ -84,6 +85,7 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
     clearTimeout(dropTimer);
     try { port?.disconnect(); } catch { /* already gone */ }
     port = null;
+    code = null;
     frame?.remove();
     frame = null;
   }
@@ -93,7 +95,7 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
     if (p.name !== 'argon-palette') return;
     p.onMessage.addListener((msg) => {
       if (msg?.type === 'hello') {
-        if (msg.code !== code || port) return p.disconnect();
+        if (!code || msg.code !== code || port) return p.disconnect();
         port = p;
         if (pending) deliver();
       } else if (p === port) onFrameMessage(msg);
@@ -102,9 +104,7 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
       void chrome.runtime.lastError;
       if (p !== port) return;
       // The frame is gone (argon was reloaded, or the page threw it away): make a new one next time.
-      port = null;
-      frame?.remove();
-      frame = null;
+      dropFrame();
       if (isOpen) close(false);
     });
   }
@@ -114,6 +114,7 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
   let isOpen = false;
   let lastFocus = null;
   let closedAt = -1e9;
+  let closedBy = null;  // the key (its code) whose press closed the palette from inside the frame
 
   function attach() {
     if (!host.isConnected) (document.documentElement || document).appendChild(host);
@@ -154,6 +155,7 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
     if (!isOpen) return;
     isOpen = false;
     closedAt = performance.now();
+    closedBy = null;
     pending = null;
     // The page takes the keyboard back first: removing the frame that has it would leave nothing focused, and the
     // next Ctrl+T would go unheard. Then focus goes back where you were, unless you're leaving for another page.
@@ -197,7 +199,12 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
   // ---------- From the palette ----------
 
   function onFrameMessage(msg) {
-    if (msg.type === 'close') close(!!msg.navigating, msg.note);
+    if (msg.type === 'close') {
+      close(!!msg.navigating, msg.note);
+      closedBy = msg.key || null;
+      // Leaving in this tab: the frame goes first, or the page can't go into the back/forward cache.
+      if (msg.then) { dropFrame(); send(msg.then); }
+    }
     else if (msg.type === 'pip') pip();
   }
 
@@ -267,13 +274,13 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
     if (!isOpen) {
       // The rest of the key press that closed the palette (Enter's keypress, its key release) lands here once the
       // frame is gone. It was meant for the palette: don't let it press a link or button on the page.
-      if (e.type !== 'keydown' && performance.now() < closedAt + 300) { e.preventDefault(); e.stopImmediatePropagation(); }
+      if (e.type !== 'keydown' && e.code === closedBy && performance.now() < closedAt + 300) { e.preventDefault(); e.stopImmediatePropagation(); }
       return;
     }
     e.stopImmediatePropagation();
-    if (e.type !== 'keydown' || e.isComposing) return;
+    if (!e.isTrusted || e.type !== 'keydown' || e.isComposing) return; // keys the page made up don't count
     if (e.key === 'Escape') { e.preventDefault(); return close(false); }
-    if (e.isTrusted && e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       if (pending) pending.seed += e.key;
       else tell({ type: 'keys', text: e.key });
@@ -340,7 +347,11 @@ iframe { position: fixed; inset: 0; width: 100%; height: 100%; border: 0; margin
   }
 
   window.__argon = { alive, destroy, toggle };
-  document.querySelectorAll?.('[data-argon]').forEach((el) => el !== host && el.remove());
+  // A palette left by argon before it was reloaded (that copy can't be reached to clean up after itself). Only
+  // argon's own hosts, recognized by their closed shadow root, never an element of the page's.
+  document.querySelectorAll?.('div[data-argon]').forEach((el) => {
+    if (el !== host && chrome.dom?.openOrClosedShadowRoot(el)?.querySelector('.glass')) el.remove();
+  });
 
   // argon's new tab, opened by Ctrl+T in place of a blank tab the keyboard couldn't reach: open right away.
   if (location.protocol === 'chrome-extension:' && location.hash === '#palette') {

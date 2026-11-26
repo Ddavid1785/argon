@@ -57,7 +57,9 @@ export async function launch({ gpu = false, args = [] } = {}) {
     // Port 0: the browser picks a free port, so a leftover browser from an earlier run can never answer instead.
     '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
     `--load-extension=${ROOT}`, `--disable-extensions-except=${ROOT}`,
-    '--disable-features=DisableLoadExtensionCommandLineSwitch', '--no-first-run', '--no-default-browser-check',
+    // http://plain-http.test/ is a local page that's genuinely not secure (unlike localhost), served by the tests.
+    '--disable-features=DisableLoadExtensionCommandLineSwitch,HttpsUpgrades', '--host-resolver-rules=MAP plain-http.test 127.0.0.1',
+    '--no-first-run', '--no-default-browser-check',
     '--hide-scrollbars', ...(gpu ? ['--enable-gpu', '--use-angle=d3d11', '--ignore-gpu-blocklist'] : []), ...args, 'about:blank'
   ], { stdio: 'ignore' });
   // If this run is stopped early, take the browser down with it.
@@ -183,42 +185,43 @@ export class Page {
   }
 
   // The palette's frame (argon's own page) runs in a process of its own on web pages, so DevTools reaches it as a
-  // separate target. On argon's new tab it's in the same process, and the page's document already includes it.
-  async frame() {
-    if (this.frameSession) {
+  // separate target: the one at the address of the frame in argon's host (not some other copy a page embedded).
+  // On argon's new tab it's in the same process, and the page's document already includes it.
+  async frame(src) {
+    if (this.frameSession && this.frameSrc === src) {
       const ok = await this.c.send('Runtime.evaluate', { expression: '1' }, this.frameSession, 2000).then(() => true, () => false);
       if (ok) return this.frameSession;
-      this.frameSession = null;
     }
-    const tab = await this.tabId();
+    this.frameSession = null;
     const { targetInfos } = await this.c.send('Target.getTargets');
-    for (const t of targetInfos.filter((t) => t.type === 'iframe' && t.url.includes('/src/palette.html'))) {
-      const { sessionId } = await this.c.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
-      const r = await this.c.send('Runtime.evaluate', { expression: 'chrome.tabs.getCurrent().then((t) => t?.id)', awaitPromise: true, returnByValue: true }, sessionId);
-      if (r.result.value === tab) return (this.frameSession = sessionId);
-      await this.c.send('Target.detachFromTarget', { sessionId });
-    }
-    return null;
+    const t = targetInfos.find((t) => t.type === 'iframe' && t.url === src);
+    if (!t) return null;
+    this.frameSrc = src;
+    return (this.frameSession = (await this.c.send('Target.attachToTarget', { targetId: t.targetId, flatten: true })).sessionId);
   }
 
   // The page script's host is in a closed shadow root, the palette in its frame; DevTools can see inside both.
   async palette() {
     const { root } = await this.send('DOM.getDocument', { depth: -1, pierce: true });
-    const fs = await this.frame();
-    const frameRoot = fs && (await this.c.send('DOM.getDocument', { depth: -1, pierce: true }, fs).catch(() => null))?.root;
     const out = { open: false, rows: [], sel: -1, inputId: null, inputSession: this.s };
     const text = (n) => (n.nodeType === 3 ? n.nodeValue : '') + (n.children || []).map(text).join('') + (n.shadowRoots || []).map(text).join('');
+    let session = this.s;
+    let frameOpen = false;
+    let frameSrc = null;
+    let frameWalked = false;
     const walk = (n, inPalette) => {
       const attrs = n.attributes || [];
-      const cls = attrs[attrs.indexOf('class') + 1] || '';
+      const attr = (name) => (attrs.indexOf(name) >= 0 ? attrs[attrs.indexOf(name) + 1] : null);
+      const cls = attr('class') || '';
       if (n.nodeName === 'DIV' && attrs.includes('data-argon')) {
         inPalette = true;
-        out.open = !/display:\s*none/.test(attrs[attrs.indexOf('style') + 1] || '');
+        out.open = !/display:\s*none/.test(attr('style') || '');
       }
       // Showing only a "Copied" note isn't open.
       if (inPalette && /\broot\b/.test(cls) && /\btoasting\b/.test(cls)) out.open = false;
       // ...and nor is a frame that wasn't told to open (it marks its <html> "open" once it has).
       if (inPalette && n.nodeName === 'HTML') frameOpen = /\bopen\b/.test(cls);
+      if (inPalette && n.nodeName === 'IFRAME') frameSrc = attr('src');
       if (inPalette && n.nodeName === 'INPUT') { out.inputId = n.backendNodeId; out.inputSession = session; }
       if (inPalette && n.nodeName === 'LI') {
         if (/\bsel\b/.test(cls)) out.sel = out.rows.length;
@@ -226,13 +229,16 @@ export class Page {
       }
       (n.children || []).forEach((m) => walk(m, inPalette));
       (n.shadowRoots || []).forEach((m) => walk(m, inPalette));
+      if (n.contentDocument && inPalette) frameWalked = true;
       if (n.contentDocument) walk(n.contentDocument, inPalette);
     };
-    let session = this.s;
-    let frameOpen = false;
     walk(root, false);
-    session = fs;
-    if (frameRoot) walk(frameRoot, true);
+    if (frameSrc && !frameWalked) {
+      const fs = await this.frame(frameSrc);
+      const frameRoot = fs && (await this.c.send('DOM.getDocument', { depth: -1, pierce: true }, fs).catch(() => null))?.root;
+      session = fs;
+      if (frameRoot) walk(frameRoot, true);
+    }
     out.open &&= frameOpen;
     return out;
   }
